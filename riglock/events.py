@@ -54,11 +54,11 @@ def _read(root: Path, key: bytes) -> tuple[list[Row], list[Row], str]:
     return events, rows, prev
 
 
-def _key(root: Path, repo: Path) -> bytes:
+def _key(root: Path, repo: Path, *, create: bool = False) -> bytes:
     if root.resolve().is_relative_to(repo.resolve()):
         raise ValueError("event signing key must be outside the repository")
     path = root / "events.key"
-    if not path.exists() and not (root / "events.jsonl").exists():
+    if create and not path.exists() and not (root / "events.jsonl").exists():  # // CHANGED
         with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
             stream.write(secrets.token_bytes(32))
     key = path.read_bytes()
@@ -103,7 +103,7 @@ def record(
     root.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(root / "events.lock")) as lock:
         lock.execute("BEGIN IMMEDIATE")
-        key = _key(root, repo)
+        key = _key(root, repo, create=True)  # // CHANGED
         events, rows, prev = _read(root, key)
         if passed and violations and not override:
             raise ValueError("manual override requires authorization")
@@ -141,13 +141,12 @@ def record(
 
 def _verified(repo: Path) -> tuple[list[Row], list[Row], str]:
     root = _check_root(repo)
-    if not (root / "events.lock").exists() and not (root / "events.jsonl").exists():
-        if any((root / p).exists() for p in ("head.mac", "failures.jsonl", "initialized")):
+    # // CHANGED Readers validate the signed projection without opening the writer lock.
+    if not (root / "events.jsonl").exists():
+        if any((root / p).exists() for p in ("events.lock", "events.key", "head.mac", "failures.jsonl", "initialized")):
             raise ValueError("missing events")
         return [], [], ""
-    with closing(sqlite3.connect(root / "events.lock")) as lock:
-        lock.execute("BEGIN IMMEDIATE")
-        return _read(root, _key(root, repo))
+    return _read(root, _key(root, repo))
 
 
 def metrics(repo: Path, since: float = 0) -> Row:

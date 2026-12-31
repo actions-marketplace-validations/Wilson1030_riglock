@@ -3390,6 +3390,9 @@ def cmd_pre_commit_check(a: argparse.Namespace) -> int:
     """Fast staged-files pre-commit check (syntax, anti-watering, simplicity, comments, rules, tools)."""
     repo = Path(a.repo).resolve()
     fmt = getattr(a, "format", "text")
+    read_only = bool(getattr(a, "read_only", False))
+    if read_only and getattr(a, "fix", False):
+        raise GateError("--read-only cannot be combined with --fix.", [], exit_code=2)
     started = time.perf_counter()
     generation = tree_index.index_generation(repo)
     snapshot = getattr(a, "snapshot", None) or git(repo, *tree_index.DIFF_ARGS).stdout
@@ -3400,7 +3403,7 @@ def cmd_pre_commit_check(a: argparse.Namespace) -> int:
     blobs = _snapshot_blobs(repo, raw, cached_diff)
     staged_files = sorted(blobs)
     policy = {} if hasattr(a, "snapshot") else _staged_policy(repo)
-    change = tree_index.fingerprint(repo, raw.encode(), policy)
+    change = tree_index._fingerprint(repo, raw.encode(), policy, read_only=read_only)
 
     if hasattr(a, "snapshot"):
         _staged_loader = {staged_files[0]: str(a.source)}.__getitem__
@@ -3431,7 +3434,8 @@ def cmd_pre_commit_check(a: argparse.Namespace) -> int:
     if not hasattr(a, "snapshot") and generation != tree_index.index_generation(repo):
         violations.append(make_violation("INDEX_CHANGED", ".", 0, "Index changed during validation.",
                                          "Retry the check against a stable index."))
-    _record_staged(repo, a, snapshot, change, staged_files, policy, violations, _staged_loader, started, authorized, pack_digest)
+    if not read_only:
+        _record_staged(repo, a, snapshot, change, staged_files, policy, violations, _staged_loader, started, authorized, pack_digest)
     if violations and getattr(a, "fix", False) and all(v["rule_id"] == "COMMENT_NOISE" for v in violations):
         changed = _fix_noise(repo, violations, a.dry_run, blobs)
         if changed:
@@ -3509,6 +3513,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if name == "pre-commit-check":
             p.add_argument("--fix", action="store_true")
             p.add_argument("--dry-run", action="store_true")
+            p.add_argument("--read-only", action="store_true", help="Do not write event ledger or tree index.")
         if name in ("spawn", "gate", "bind-verifier", "merge", "verify-receipt"):
             p.add_argument("--hmac-key-file", default=argparse.SUPPRESS, help="External coordinator HMAC key file.")
         if name in ("spawn", "gate", "bind-verifier", "merge", "abort", "audit-brief"):

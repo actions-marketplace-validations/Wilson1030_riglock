@@ -1,6 +1,6 @@
 [project]
 name = "riglock"
-version = "0.5.1"
+version = "0.6.0"
 requires-python = ">=3.10"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE", "LICENSE-MIT", "LICENSE-APACHE"]

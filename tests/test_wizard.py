@@ -862,6 +862,203 @@ process.exitCode = await runNodeWizard({targetDir, host: 'generic', preset: 'gat
             self.assertIn("WARN:Could not save auto_update=true", res_fail.stderr)
             self.assertIn("riglock config set auto_update true", res_fail.stderr)
 
+    def _seed_dna_git_repo(self, repo: Path) -> Path:
+        repo.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init"], cwd=str(repo), check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "RigLock Test"], cwd=str(repo), check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "test@riglock.invalid"], cwd=str(repo), check=True, capture_output=True)
+        (repo / "pyproject.toml").write_text("[project]\nname = 'demo'\n", encoding="utf-8", newline="\n")
+        (repo / "pkg" / "harnesses").mkdir(parents=True, exist_ok=True)
+        (repo / "pkg" / "harnesses" / "runner.py").write_text("import os\n", encoding="utf-8", newline="\n")
+        (repo / "pkg" / "tasks").mkdir(parents=True, exist_ok=True)
+        (repo / "pkg" / "tasks" / "core.py").write_text("import json\n", encoding="utf-8", newline="\n")
+        subprocess.run(["git", "add", "."], cwd=str(repo), check=True, capture_output=True)
+        subprocess.run(
+            ["git", "commit", "--no-gpg-sign", "-m", "feat: seed layered python repo"],
+            cwd=str(repo), check=True, capture_output=True,
+        )
+        return repo
+
+    def test_node_init_generates_project_dna_boundaries_matching_json_init(self) -> None:
+        node = shutil.which("node")
+        dist_entry = REPO_ROOT / "dist" / "index.js"
+        if not node or not dist_entry.is_file():
+            self.skipTest("Node or dist/index.js is unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo_node = self._seed_dna_git_repo(root / "repo_node")
+            repo_json = self._seed_dna_git_repo(root / "repo_json")
+            env = {**os.environ, "RIGLOCK_HMAC_KEY_FILE": str(root / "secrets" / "hmac.key")}
+            cli = [node, str(REPO_ROOT / "bin" / "riglock.js")]
+
+            res_node = subprocess.run(
+                [*cli, "init", "--yes", "--host", "generic", "--target-dir", str(repo_node), "--no-color"],
+                cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+            )
+            self.assertEqual(res_node.returncode, 0, res_node.stderr)
+
+            res_json = subprocess.run(
+                [*cli, "init", "--yes", "--host", "generic", "--target-dir", str(repo_json), "--json"],
+                cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+            )
+            self.assertEqual(res_json.returncode, 0, res_json.stderr)
+
+            node_boundaries = repo_node / ".riglock" / "architecture_boundaries.json"
+            json_boundaries = repo_json / ".riglock" / "architecture_boundaries.json"
+            self.assertTrue(node_boundaries.is_file(), "Node init must generate .riglock/architecture_boundaries.json")
+            self.assertTrue(json_boundaries.is_file())
+
+            node_payload = json.loads(node_boundaries.read_text(encoding="utf-8"))
+            json_payload = json.loads(json_boundaries.read_text(encoding="utf-8"))
+            self.assertEqual(node_payload, json_payload)
+            rule_ids = {r["rule_id"] for r in node_payload["architecture_boundaries"]}
+            self.assertIn("PKG_HARNESS_NO_UPWARD_IMPORT", rule_ids)
+            self.assertIn("PKG_TASKS_NO_PRESENTATION_IMPORT", rule_ids)
+
+    def test_node_init_dry_run_writes_no_project_dna_and_reconfigure_preserves_custom_boundaries(self) -> None:
+        node = shutil.which("node")
+        dist_entry = REPO_ROOT / "dist" / "index.js"
+        if not node or not dist_entry.is_file():
+            self.skipTest("Node or dist/index.js is unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {**os.environ, "RIGLOCK_HMAC_KEY_FILE": str(root / "secrets" / "hmac.key")}
+            cli = [node, str(REPO_ROOT / "bin" / "riglock.js")]
+
+            repo_dry = self._seed_dna_git_repo(root / "repo_dry")
+            res_dry = subprocess.run(
+                [*cli, "init", "--yes", "--dry-run", "--host", "generic", "--target-dir", str(repo_dry), "--no-color"],
+                cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+            )
+            self.assertEqual(res_dry.returncode, 0, res_dry.stderr)
+            self.assertFalse((repo_dry / ".riglock").exists())
+            self.assertFalse((repo_dry / "AGENTS.md").exists())
+
+            repo_reconf = self._seed_dna_git_repo(root / "repo_reconf")
+            custom_boundaries = repo_reconf / ".riglock" / "architecture_boundaries.json"
+            custom_boundaries.parent.mkdir(parents=True, exist_ok=True)
+            custom_text = json.dumps({
+                "schema": "riglock-architecture-boundaries-v1",
+                "architecture_boundaries": [{
+                    "rule_id": "CUSTOM_USER_RULE",
+                    "from_glob": "pkg/*.py",
+                    "forbid_imports": ["pkg.forbidden"],
+                    "fix_hint": "Keep custom user rule intact.",
+                }],
+            }, indent=2) + "\n"
+            custom_boundaries.write_text(custom_text, encoding="utf-8", newline="\n")
+
+            res_reconf = subprocess.run(
+                [*cli, "reconfigure", "--yes", "--host", "generic", "--target-dir", str(repo_reconf), "--no-color"],
+                cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+            )
+            self.assertEqual(res_reconf.returncode, 0, res_reconf.stderr)
+            self.assertEqual(custom_boundaries.read_bytes(), custom_text.encode("utf-8"))
+
+    def test_node_init_non_git_orca_skips_project_dna_boundaries(self) -> None:
+        node = shutil.which("node")
+        dist_entry = REPO_ROOT / "dist" / "index.js"
+        if not node or not dist_entry.is_file():
+            self.skipTest("Node or dist/index.js is unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bot_home = root / "orca_bot_home"
+            bot_home.mkdir()
+            env = {**os.environ, "RIGLOCK_HMAC_KEY_FILE": str(root / "secrets" / "hmac.key")}
+            cli = [node, str(REPO_ROOT / "bin" / "riglock.js")]
+
+            res = subprocess.run(
+                [*cli, "init", "--yes", "--host", "orca", "--target-dir", str(bot_home), "--no-color"],
+                cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue((bot_home / "dept" / "manifest.json").is_file())
+            self.assertFalse((bot_home / ".riglock" / "architecture_boundaries.json").exists())
+
+    def test_node_init_git_orca_repo_generates_project_dna_boundaries(self) -> None:
+        node = shutil.which("node")
+        dist_entry = REPO_ROOT / "dist" / "index.js"
+        if not node or not dist_entry.is_file():
+            self.skipTest("Node or dist/index.js is unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            orca_repo = self._seed_dna_git_repo(root / "orca_git_repo")
+            env = {**os.environ, "RIGLOCK_HMAC_KEY_FILE": str(root / "secrets" / "hmac.key")}
+            cli = [node, str(REPO_ROOT / "bin" / "riglock.js")]
+
+            res = subprocess.run(
+                [*cli, "init", "--yes", "--host", "orca", "--target-dir", str(orca_repo), "--no-color"],
+                cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue((orca_repo / "dept" / "manifest.json").is_file())
+            boundaries = orca_repo / ".riglock" / "architecture_boundaries.json"
+            self.assertTrue(boundaries.is_file())
+            payload = json.loads(boundaries.read_text(encoding="utf-8"))
+            rule_ids = {r["rule_id"] for r in payload["architecture_boundaries"]}
+            self.assertIn("PKG_HARNESS_NO_UPWARD_IMPORT", rule_ids)
+            self.assertIn("PKG_TASKS_NO_PRESENTATION_IMPORT", rule_ids)
+
+    def test_apply_json_stdout_includes_dna_payload_and_skips_on_reconfigure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = self._seed_dna_git_repo(root / "apply_repo")
+            env = {"RIGLOCK_HMAC_KEY_FILE": str(root / "secrets" / "hmac.key")}
+            with patch.dict(os.environ, env, clear=False):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = cli_main(["apply", "--host", "generic", "--target-dir", str(repo), "--no-hook"])
+                self.assertEqual(rc, 0)
+                applied = json.loads(buf.getvalue())
+                self.assertIn("dna", applied)
+                dna = applied["dna"]
+                self.assertEqual(dna["schema"], "riglock-project-dna-v1")
+                self.assertTrue(dna["boundaries_written"])
+                if "status" in dna:
+                    self.assertIn(dna["status"], ("ok", "skipped", "error"))
+
+                reconf_buf = io.StringIO()
+                with contextlib.redirect_stdout(reconf_buf):
+                    rc_reconf = cli_main([
+                        "apply", "--host", "generic", "--target-dir", str(repo), "--no-hook", "--reconfigure",
+                    ])
+                self.assertEqual(rc_reconf, 0)
+                reconf_applied = json.loads(reconf_buf.getvalue())
+                self.assertNotIn("dna", reconf_applied)
+
+    def test_node_init_git_monorepo_subdir_generates_project_dna_boundaries(self) -> None:
+        node = shutil.which("node")
+        dist_entry = REPO_ROOT / "dist" / "index.js"
+        if not node or not dist_entry.is_file():
+            self.skipTest("Node or dist/index.js is unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = self._seed_dna_git_repo(root / "monorepo")
+            subdir = repo / "packages" / "app"
+            (subdir / "pkg" / "harnesses").mkdir(parents=True, exist_ok=True)
+            (subdir / "pkg" / "harnesses" / "runner.py").write_text("import os\n", encoding="utf-8", newline="\n")
+            (subdir / "pkg" / "tasks").mkdir(parents=True, exist_ok=True)
+            (subdir / "pkg" / "tasks" / "core.py").write_text("import json\n", encoding="utf-8", newline="\n")
+            subprocess.run(["git", "add", "."], cwd=str(repo), check=True, capture_output=True)
+            subprocess.run(
+                ["git", "commit", "--no-gpg-sign", "-m", "feat: add monorepo subdir package"],
+                cwd=str(repo), check=True, capture_output=True,
+            )
+            env = {**os.environ, "RIGLOCK_HMAC_KEY_FILE": str(root / "secrets" / "hmac.key")}
+            cli = [node, str(REPO_ROOT / "bin" / "riglock.js")]
+
+            res = subprocess.run(
+                [*cli, "init", "--yes", "--host", "generic", "--target-dir", str(subdir), "--no-color"],
+                cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            boundaries = subdir / ".riglock" / "architecture_boundaries.json"
+            self.assertTrue(boundaries.is_file())
+            payload = json.loads(boundaries.read_text(encoding="utf-8"))
+            rule_ids = {r["rule_id"] for r in payload["architecture_boundaries"]}
+            self.assertIn("PKG_HARNESS_NO_UPWARD_IMPORT", rule_ids)
+            self.assertIn("PKG_TASKS_NO_PRESENTATION_IMPORT", rule_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -59,17 +59,19 @@ def scrubbed_env(
     source = os.environ if base is None else base
     allow_upper = {str(k).strip().upper() for k in allow_env if str(k).strip()}
     cleaned: dict[str, str] = {}
-    for key, value in source.items():
-        if value is None:
-            continue
+    for key in list(iter(source)):
         upper = key.upper()
         if upper in allow_upper:
-            cleaned[key] = str(value)
+            value = source[key]
+            if value is not None:
+                cleaned[key] = str(value)
             continue
         if is_secret_env_name(upper):
             continue
         if upper in SAFE_ENV_KEYS or any(upper.startswith(p) for p in SAFE_ENV_PREFIXES):
-            cleaned[key] = str(value)
+            value = source[key]
+            if value is not None:
+                cleaned[key] = str(value)
     if extra:
         for key, value in extra.items():
             cleaned[key] = str(value)

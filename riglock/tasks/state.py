@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, ExitStack, closing, contextmanager
 from contextvars import ContextVar  # // CHANGED
 from datetime import datetime, timezone
 from pathlib import Path
@@ -69,12 +69,14 @@ def _repo_guard(repo: Path, root: Path, *, db_path: Path | None = None) -> Itera
     resolved_db = db_path if db_path is not None else (ledger.repo_state_dir(repo, root) / "state.db")
     scope = f"repo:{repo.resolve()}"
     key = (resolved_db.resolve(), scope)  # // CHANGED
-    with _GUARD_RLOCK:
+    with _GUARD_RLOCK, ExitStack() as guard_resources:  # // CHANGED
         owners = _GUARD_OWNERS.get()
         if key in owners:
             yield
             return
         store = StateStore(resolved_db)
+        # // CHANGED Keep the acquired WAL alive until release, including the first beat.
+        guard_resources.enter_context(closing(store._connect()))
         owner_id = f"pid:{os.getpid()}:tid:{threading.get_ident()}:{secrets.token_hex(4)}"
         deadline = time.monotonic() + max(0.0, _GUARD_WAIT_TIMEOUT)
         while True:
@@ -96,16 +98,23 @@ def _repo_guard(repo: Path, root: Path, *, db_path: Path | None = None) -> Itera
         lost = threading.Event()  # // CHANGED
 
         def _heartbeat() -> None:
-            delay = hb_interval
-            while not stop_event.wait(delay):
-                try:
-                    store.renew_lease(scope, owner_id, ttl_sec=_GUARD_LEASE_TTL)
-                    delay = hb_interval
-                except LeaseContentionError as exc:
-                    if exc.owner_id != "sqlite-busy":
-                        lost.set()
-                        return
-                    delay = min(0.02, hb_interval)
+            # // CHANGED Keep WAL open between beats. Only ephemeral renewals use NORMAL.
+            with ExitStack() as resources:
+                conn = None
+                delay = hb_interval
+                while not stop_event.wait(delay):
+                    started = time.monotonic()
+                    try:
+                        if conn is None:
+                            conn = resources.enter_context(closing(store._connect()))
+                            conn.execute("PRAGMA synchronous=NORMAL")
+                        store.renew_lease(scope, owner_id, ttl_sec=_GUARD_LEASE_TTL, _connection=conn)
+                        delay = max(0.0, hb_interval - (time.monotonic() - started))
+                    except LeaseContentionError as exc:
+                        if exc.owner_id != "sqlite-busy":
+                            lost.set()
+                            return
+                        delay = min(0.02, hb_interval)
 
         hb_thread = threading.Thread(target=_heartbeat, name=f"riglock-hb-{os.getpid()}", daemon=True)
         hb_thread.start()
@@ -205,6 +214,7 @@ def compute_failure_fingerprint(
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(
         ["git", *args], cwd=str(repo), capture_output=True, text=True,
+        stdin=subprocess.DEVNULL, timeout=30,  # // CHANGED
         encoding="utf-8", errors="replace", check=False, env=scrubbed_env(),
     )
     if check and proc.returncode != 0:
@@ -308,6 +318,33 @@ def _norm_path(raw: str) -> str:
 def _canonical_path(raw: str) -> str:
     path = _norm_path(raw)
     return path.casefold() if os.name == "nt" else path
+
+
+def _restore_incomplete_merge(repo: Path, main: str, head: str) -> list[str]:
+    # // CHANGED Use conservative index-only recovery so concurrent editor saves are never overwritten.
+    if _out(repo, "rev-parse", "HEAD") != main or _git(repo, "merge-base", "--is-ancestor", main, head, check=False).returncode:
+        return []
+    # // CHANGED Never disturb a different merge, including a multi-head merge.
+    marker = Path(_out(repo, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"))
+    expected = [_out(repo, "rev-parse", "--verify", head).encode()]
+    merging = marker.exists()
+    if merging and marker.read_bytes().splitlines() != expected:
+        return []
+    remaining: list[str] = []
+    changes = _git(repo, "diff", "--no-renames", "--name-only", "-z", main, head, "--").stdout
+    for name in changes.split("\0"):
+        if not name or "\ufffd" in name:
+            continue
+        path = f":(literal){name}"
+        if _git(repo, "diff", "--cached", "--quiet", head, "--", path, check=False).returncode:
+            continue
+        _git(repo, "restore", "--source", main, "--staged", "--", path)
+        if (_git(repo, "diff", "--quiet", main, "--", path, check=False).returncode
+                or _git(repo, "ls-files", "--others", "-z", "--", path).stdout):
+            remaining.append(name)
+    if merging and marker.exists() and marker.read_bytes().splitlines() == expected:
+        _git(repo, "merge", "--quit")  # // CHANGED Leave unrelated edits intact.
+    return remaining
 
 
 def _clean(repo: Path) -> bool:
@@ -759,7 +796,11 @@ class TaskManager:
         if head == main_sha:
             raise TaskError("NO_COMMITS", "Task branch has no commits; zero-commit merge is refused.")
         if main_sha != state.get("base_sha"):
-            rebase = _git(worktree, "rebase", "main", check=False)
+            try:  # // CHANGED A timeout can leave the checkout detached mid-rebase.
+                rebase = _git(worktree, "rebase", "main", check=False)
+            except subprocess.TimeoutExpired as exc:
+                _git(worktree, "rebase", "--abort", check=False)
+                raise TaskError("REBASE_FAILED", "Rebase onto main timed out.") from exc
             if rebase.returncode != 0:
                 _git(worktree, "rebase", "--abort", check=False)
                 raise TaskError("REBASE_FAILED", f"Rebase onto main failed: {(rebase.stderr or rebase.stdout)[-600:]}")
@@ -820,13 +861,23 @@ class TaskManager:
         branch = f"task/{task_id}"
         branch_existed = _git(self.repo, "rev-parse", "--verify", f"refs/heads/{branch}", check=False).returncode == 0
         created = False
+        initializing = False  # // CHANGED Only override Git’s temporary initialization lock.
+        base = ""  # // CHANGED Only clean up the expected new branch tip.
         try:
             if offline:
                 self._apply_offline_push_disable()
             base = _main_sha(self.repo)
             _pinned_policy, pinned_commands = self._load_policy(base)
             worktree.parent.mkdir(parents=True, exist_ok=True)
-            _git(self.repo, "worktree", "add", "-b", branch, str(worktree), base)
+            try:  # // CHANGED post-checkout can time out after registration.
+                _git(self.repo, "worktree", "add", "-b", branch, str(worktree), base)
+            except subprocess.TimeoutExpired as exc:
+                if not branch_existed and (worktree / ".git").is_file():
+                    created = (_out(worktree, "symbolic-ref", "HEAD") == f"refs/heads/{branch}"
+                               and _out(worktree, "rev-parse", "HEAD") == base)
+                    lock = Path(_out(worktree, "rev-parse", "--absolute-git-dir")) / "locked"
+                    initializing = lock.is_file() and lock.read_bytes().strip() == b"initializing"
+                raise TaskError("WORKTREE_TIMEOUT", "Task worktree creation timed out.") from exc
             created = True
             providers = self.providers()
             author = (author_dispatch_id or os.environ.get("PED_DISPATCH_ID") or "").strip() or f"disp_{secrets.token_hex(4)}"
@@ -862,9 +913,10 @@ class TaskManager:
             return self.summary(state)
         except Exception:
             if created:
-                _git(self.repo, "worktree", "remove", "--force", str(worktree), check=False)
-            if not branch_existed:
-                _git(self.repo, "branch", "-D", branch, check=False)
+                force = ["--force", "--force"] if initializing else ["--force"]
+                _git(self.repo, "worktree", "remove", *force, str(worktree), check=True)
+            if not branch_existed and base and not worktree.exists():
+                _git(self.repo, "update-ref", "-d", f"refs/heads/{branch}", base, check=False)
             shutil.rmtree(self._dir(task_id), ignore_errors=True)
             raise
 
@@ -1278,7 +1330,7 @@ class TaskManager:
             try:
                 proc = subprocess.run(argv, cwd=str(worktree), shell=False, capture_output=True,
                                       text=True, encoding="utf-8", errors="replace",
-                                      timeout=timeout, env=env)
+                                      timeout=timeout, env=env, stdin=subprocess.DEVNULL)  # // CHANGED
                 rc, output = proc.returncode, (proc.stdout or "") + (proc.stderr or "")
             except subprocess.TimeoutExpired:
                 rc, output = 124, f"command timed out after {timeout}s"
@@ -1576,11 +1628,23 @@ class TaskManager:
                             "Oracle-Direct requires fast risk, all checks passing, and no protected edits.")
         hmac_verified = task_risk in {"standard", "high"} and verifier_ok
 
-        merged = _git(self.repo, "merge", "--no-ff", head, "-m",
-                      f"merge: task/{task_id} ({head[:7]})", check=False)
-        if merged.returncode != 0:
-            raise TaskError("MERGE_FAILED", f"Local merge failed; main untouched.\n{(merged.stderr or merged.stdout)[-600:]}")
-        merged_sha = _out(self.repo, "rev-parse", "HEAD")
+        try:  # // CHANGED A post-merge hook can time out after main has advanced.
+            merged = _git(self.repo, "merge", "--no-ff", head, "-m",
+                          f"merge: task/{task_id} ({head[:7]})", check=False)
+        except subprocess.TimeoutExpired as exc:
+            merged_sha = _main_sha(self.repo)
+            if _out(self.repo, "show", "-s", "--format=%P", merged_sha).split() != [main_sha, head]:
+                remaining: list[str] = []
+                if merged_sha == main_sha:
+                    remaining = _restore_incomplete_merge(self.repo, main_sha, head)
+                detail = "Timed out without a confirmed merge on main."
+                if remaining:
+                    detail += f" Remaining worktree changes require manual review before retrying: {', '.join(remaining[:10])}."
+                raise TaskError("MERGE_FAILED", detail) from exc
+        else:
+            if merged.returncode != 0:
+                raise TaskError("MERGE_FAILED", f"Local merge failed; main untouched.\n{(merged.stderr or merged.stdout)[-600:]}")
+            merged_sha = _out(self.repo, "rev-parse", "HEAD")
         with self._guard():
             state["state"] = "merged"
             state["hmac_verified"] = hmac_verified

@@ -185,13 +185,22 @@ class TestPhase5MCPServer(unittest.TestCase):
         # notifications/initialized returns None
         self.assertIsNone(server.handle_request({"jsonrpc": "2.0", "method": "notifications/initialized"}))
 
-        # tools/list returns exactly 4 tools
+        # tools/list returns the 4 core tools + 4 Stage 3 tools
         list_resp = server.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         assert list_resp is not None
         tool_names = [t["name"] for t in list_resp["result"]["tools"]]
         self.assertEqual(
             tool_names,
-            ["acquire_scope", "get_sliced_context", "verify_change", "record_invariant"],
+            [
+                "acquire_scope",
+                "get_sliced_context",
+                "verify_change",
+                "record_invariant",
+                "riglock_register_host",
+                "riglock_set_tier",
+                "riglock_claim_scope",
+                "riglock_land_check",
+            ],
         )
 
         # 1. acquire_scope
@@ -328,7 +337,7 @@ class TestPhase5MCPServer(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         first = json.loads(lines[0])
         second = json.loads(lines[1])
-        self.assertEqual(len(first["result"]["tools"]), 4)
+        self.assertEqual(len(first["result"]["tools"]), 8)
         self.assertEqual(second["error"]["code"], -32700)
         self.assertIn("parse error", err_buf.getvalue().lower())
 
@@ -1342,7 +1351,7 @@ class TestPhase5DemoAndNodeCLI(unittest.TestCase):
             init_msg = json.loads(out_lines[0])
             list_msg = json.loads(out_lines[1])
             self.assertEqual(init_msg["id"], 1)
-            self.assertEqual(len(list_msg["result"]["tools"]), 4)
+            self.assertEqual(len(list_msg["result"]["tools"]), 8)
 
 
 if __name__ == "__main__":

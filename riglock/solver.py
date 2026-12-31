@@ -64,9 +64,9 @@ PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
     "openai": {
         "agent": "codex",
         "strong": "gpt-6.2-sol",
-        "heavy": "gpt-6.2-sol",
+        "heavy": "gpt-6.3-astra",
         "fast": "gpt-6.2-sol",
-        "alternatives": ["gpt-6.2-sol"],
+        "alternatives": ["gpt-6.3-astra", "gpt-6.2-sol"],
     },
     "gemini": {
         "agent": "gemini",
@@ -118,7 +118,7 @@ TIER_SLOT_TABLES: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "gemini": {
         "lean": ("fast", "fast", "fast", "fast", "coding", "fast", "strong", "strong"),
-        "balanced": ("heavy", "fast", "fast", "coding", "coding", "strong", "heavy", "strong"),
+        "balanced": ("heavy", "fast", "fast", "coding", "heavy", "strong", "heavy", "strong"),
         "full": ("heavy", "fast", "fast", "coding", "heavy", "heavy", "heavy", "strong"),
     },
     "deepseek": {
@@ -142,10 +142,10 @@ TIER_EFFORT: dict[str, str] = {
     "TIER_ORCHESTRATE": "medium",
     "TIER_RECON": "high",
     "TIER_BUILD_LIGHT": "high",
-    "TIER_BUILD": "medium",
-    "TIER_CORE": "high",
+    "TIER_BUILD": "high",
+    "TIER_CORE": "medium",
     "TIER_VERIFY": "medium",
-    "TIER_AUDIT": "high",
+    "TIER_AUDIT": "medium",
     "TIER_RESEARCH_EXTERNAL": "high",
 }
 

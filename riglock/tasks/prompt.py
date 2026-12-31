@@ -380,17 +380,19 @@ def _git_diff_summary(worktree_root: Path, base_sha: str) -> str:
     try:
         proc = subprocess.run(
             args, cwd=str(worktree_root), capture_output=True, text=True,
+            stdin=subprocess.DEVNULL, timeout=30,  # // CHANGED
             encoding="utf-8", errors="replace", check=False, env=scrubbed_env(),
         )
         stat_out = proc.stdout.strip() if proc.returncode == 0 else ""
         if not stat_out:
             proc2 = subprocess.run(
                 ["git", "diff", "--stat"], cwd=str(worktree_root), capture_output=True,
+                stdin=subprocess.DEVNULL, timeout=30,  # // CHANGED
                 text=True, encoding="utf-8", errors="replace", check=False, env=scrubbed_env(),
             )
             stat_out = proc2.stdout.strip() if proc2.returncode == 0 else ""
         return stat_out
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):  # // CHANGED
         return ""
 
 

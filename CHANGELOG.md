@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+- Dual-mode Orchestrator Bridge SPI and 3-level zero-config host self-discovery in `riglock/bridge.py`, with Mode A allowlisted drivers (`orca`, `official_api`, loopback `ollama`), Mode B `riglock-bridge-packet-v1` dispatch packets (`riglock bridge packet`), and portable Bot mount bundles (`riglock bridge bundle`).
+- Async zero-dependency stdio JSON-RPC 2.0 MCP server in `riglock/tasks/mcp_server.py` expanded to 8 tools (`acquire_scope`, `get_sliced_context`, `verify_change`, `record_invariant`, `riglock_register_host`, `riglock_set_tier`, `riglock_claim_scope`, `riglock_land_check`).
+- Repo/issue-level Scope Claim registry (`riglock/tasks/claims.py`, `riglock claim`) with glob/prefix and symbol-graph `impact_closure` conflict detection, and 0-token single-writer merge queue (`riglock/tasks/lander.py`, `riglock land`) with isolated replay, exact-tree gating, guarded CAS updates, and owner bounce/retry.
+- First-party zero-runtime-dependency thin-shell Orca plugin under `plugins/orca-riglock` (`manifestVersion: 2`, PR #39, incorporating Stage 3 Step 3.1 / PR #38 work).
+- Avoid false `needs_registration: true` / registration hints in `mcp_server._discover_host` when `state.db` is locked (`sqlite3.OperationalError` / `LeaseContentionError`), returning `profile_status: "unavailable"` and `profile_lookup_degraded: true` so existing host profiles and custom tier overrides are not overwritten.
+- Reliability and guardrail fixes from PRs #34–#37: fail-closed `verify_change` regression proofs and explicit runner contracts (`#34`), fail-closed `auto_update=False` wizard alignment and corrupt-state guards (`#35`), Shadow Gate root-commit and NUL-delimited path parsing (`#36`), and Failure Pack enforcement in `check`, `pre-commit`, and `static_quality_gate` (`#37`).
+- Sync built-in 8-tier solver defaults in `riglock/solver.py` (OpenAI heavy slot `gpt-6.3-astra`, Gemini balanced `TIER_CORE` heavy slot, and updated tier efforts) while keeping `TIER_RESEARCH_EXTERNAL` on Grok.
+- Replace hardcoded model names and legacy version tags in `assets/wizard.png`, `assets/wizard-light.png`, `assets/demo-poster.png`, `assets/demo.mp4`, `docs/ARCHITECTURE.md`, and `docs/INSTALL.md` with role/provider-neutral tier abstractions, and refresh `README.md` and `README.zh-CN.md` for Stage 3 architecture with dark/light routing image parity.
+
 ## 0.5.1
 
 - Forward `pack`, `hotspots`, `policy`, and `detect` subcommands in the Node CLI wrapper (`src/index.ts`, `src/python.ts`, PR #33 by `@y0ungsavage`).

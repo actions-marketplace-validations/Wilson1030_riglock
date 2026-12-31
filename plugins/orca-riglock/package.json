@@ -1,0 +1,38 @@
+{
+  "name": "orca-riglock",
+  "version": "0.1.0",
+  "description": "First-party thin shell Orca plugin for RigLock (Stage 3 Step 3.2). Zero runtime dependencies; consumes riglock-envelope-v1 and events.jsonl/failures.jsonl.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Wilson1030/RigLock.git",
+    "directory": "plugins/orca-riglock"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "orca-plugin.json",
+    "src/",
+    "dist/*.js",
+    "dist/*.d.ts",
+    "!src/*.test.*",
+    "!src/*.check.*",
+    "README.md"
+  ],
+  "scripts": {
+    "prepack": "npm run build",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test dist/test-build/test/plugin.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

@@ -40,6 +40,7 @@ class TestModels(unittest.TestCase):
         self.catalog.write_text(json.dumps({"providers": {"openai": [
             {"id": "gpt-6.3-sol", "efforts": ["medium"]},
             {"id": "gpt-6.10-sol", "efforts": ["high"]},
+            {"id": "gpt-6.10-astra", "efforts": ["medium"]},
             "gpt-7-opus",
         ]}}), encoding="utf-8")
         local = self.root / "state"
@@ -66,7 +67,9 @@ class TestModels(unittest.TestCase):
         self.assertEqual(updates["TIER_VERIFY"], {
             "tier": "TIER_VERIFY", "provider": "openai", "old": "gpt-6.2-sol", "new": "gpt-6.3-sol", "effort": "medium",
         })
-        self.assertEqual(updates["TIER_AUDIT"]["new"], "gpt-6.10-sol")
+        self.assertEqual(updates["TIER_AUDIT"], {
+            "tier": "TIER_AUDIT", "provider": "openai", "old": "gpt-6.3-astra", "new": "gpt-6.10-astra", "effort": "medium",
+        })
         self.assertEqual(self.manifest.read_bytes(), self.before)
 
     def test_haiku_never_updates_to_opus_or_other_provider(self) -> None:

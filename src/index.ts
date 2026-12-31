@@ -16,13 +16,16 @@ const PYTHON_FORWARD_COMMANDS = new Set([
   "audit-check",
   "benchmark",
   "bootstrap",
+  "bridge",
   "check",
   "ci-verify",
+  "claim",
   "config",
   "confirm",
   "demo",
   "detect",
   "invariant",
+  "land",
   "policy",
   "pre-commit",
   "promote",
@@ -39,7 +42,7 @@ const PYTHON_FORWARD_COMMANDS = new Set([
 ]);
 
 function printHelp(): void {
-  console.log(`RigLock v0.5.1 — Platform-agnostic multi-model orchestration & 0-token Git guardrails
+  console.log(`RigLock v0.6.0 — Platform-agnostic multi-model orchestration & 0-token Git guardrails
 
 Usage:
   riglock [command] [options]
@@ -58,7 +61,7 @@ Commands:
   stats           Show local ROI ledger (guardrails, tokens/cache, context diet, calibration)
   demo            Run zero-key offline end-to-end governance demo
   bootstrap       Initialize ratchet baseline and starter .project/FEATURE_MAP.json
-  mcp             Run zero-dependency 4-tool stdio JSON-RPC 2.0 MCP server
+  mcp             Run zero-dependency 8-tool async stdio JSON-RPC 2.0 MCP server
   pack            Manage deterministic Failure Packs and Shadow Gate replay
   hotspots        Rank churn and failure hotspots from recent git history
   policy          Manage signed policy/test edit authorization tickets
@@ -207,7 +210,7 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (argv.includes("--version") || argv.includes("-v")) {
-    console.log("riglock 0.5.1");
+    console.log("riglock 0.6.0");
     if (process.stdout.isTTY) {
       try {
         const home = process.env.RIGLOCK_HOME?.trim() || join(homedir(), ".riglock");

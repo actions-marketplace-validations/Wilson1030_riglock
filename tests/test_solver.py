@@ -9,7 +9,7 @@ from riglock.solver import COST_PROFILES, SLOT_RANK, TIER_SLOT_TABLES, TIERS, so
 # Weakest -> strongest model order per provider, independent of the solver slot tables.
 MODEL_STRENGTH: dict[str, tuple[str, ...]] = {
     "anthropic": ("claude-haiku-5.5", "claude-sonnet-5.5", "claude-opus-5.5"),
-    "openai": ("gpt-6.2-sol",),
+    "openai": ("gpt-6.2-sol", "gpt-6.3-astra"),
     "gemini": ("gemini-4-flash", "gemini-4-hydrogen", "gemini-helium", "gemini-4-neon"),
     "deepseek": ("deepseek/deepseek-flash", "deepseek/deepseek-reasoner"),
     "openrouter": ("openrouter/auto-fast", "openrouter/auto"),
@@ -53,7 +53,7 @@ class TestSolver(unittest.TestCase):
         self.assertIn("TIER_RESEARCH_EXTERNAL", res["pruned_modules"])
         self.assertEqual(res["tiers"]["TIER_BUILD"]["model"], "claude-sonnet-5.5")
         self.assertEqual(res["tiers"]["TIER_VERIFY"]["model"], "gpt-6.2-sol")
-        self.assertEqual(res["tiers"]["TIER_VERIFY"]["alternatives"], [])
+        self.assertEqual(res["tiers"]["TIER_VERIFY"]["alternatives"], ["gpt-6.3-astra"])
 
     def test_full_heterogeneous_with_xai_and_cost_profiles(self) -> None:
         balanced = solve_tiers(["anthropic", "openai", "gemini", "deepseek", "xai"], cost_profile="balanced")
@@ -75,29 +75,32 @@ class TestSolver(unittest.TestCase):
         self.assertEqual(tiers["TIER_ORCHESTRATE"]["model"], "gemini-4-neon")
         self.assertEqual(tiers["TIER_ORCHESTRATE"]["effort"], "medium")
         self.assertEqual(tiers["TIER_BUILD"]["model"], "gemini-helium")
-        self.assertEqual(tiers["TIER_BUILD"]["effort"], "medium")
-        self.assertEqual(tiers["TIER_CORE"]["model"], "gemini-helium")
-        self.assertEqual(tiers["TIER_CORE"]["effort"], "high")
+        self.assertEqual(tiers["TIER_BUILD"]["effort"], "high")
+        self.assertEqual(tiers["TIER_CORE"]["model"], "gemini-4-neon")
+        self.assertEqual(tiers["TIER_CORE"]["effort"], "medium")
         self.assertIn("gemini-4-hydrogen", tiers["TIER_BUILD"]["alternatives"])
         self.assertIn("gemini-4-hydrogen", tiers["TIER_CORE"]["alternatives"])
         self.assertEqual(tiers["TIER_VERIFY"]["model"], "gpt-6.2-sol")
         self.assertEqual(tiers["TIER_VERIFY"]["effort"], "medium")
-        self.assertEqual(tiers["TIER_AUDIT"]["model"], "gpt-6.2-sol")
-        self.assertEqual(tiers["TIER_AUDIT"]["effort"], "high")
+        self.assertEqual(tiers["TIER_AUDIT"]["model"], "gpt-6.3-astra")
+        self.assertEqual(tiers["TIER_AUDIT"]["effort"], "medium")
         self.assertEqual(tiers["TIER_RECON"]["model"], "deepseek/deepseek-flash")
+        self.assertEqual(tiers["TIER_RECON"]["effort"], "high")
         self.assertEqual(tiers["TIER_BUILD_LIGHT"]["model"], "deepseek/deepseek-flash")
+        self.assertEqual(tiers["TIER_BUILD_LIGHT"]["effort"], "high")
         self.assertEqual(tiers["TIER_RESEARCH_EXTERNAL"]["model"], "grok-4.7")
+        self.assertEqual(tiers["TIER_RESEARCH_EXTERNAL"]["effort"], "high")
 
     def test_gemini_and_pi_single_vendor_roles(self) -> None:
         gemini = solve_tiers(["antigravity"])["tiers"]
         self.assertEqual(gemini["TIER_ORCHESTRATE"]["model"], "gemini-4-neon")
         self.assertEqual(gemini["TIER_BUILD"]["model"], "gemini-helium")
-        self.assertEqual(gemini["TIER_CORE"]["model"], "gemini-helium")
+        self.assertEqual(gemini["TIER_CORE"]["model"], "gemini-4-neon")
         self.assertEqual(gemini["TIER_BUILD_LIGHT"]["model"], "gemini-4-flash")
         self.assertEqual(gemini["TIER_VERIFY"]["model"], "gemini-4-hydrogen")
         self.assertEqual(gemini["TIER_AUDIT"]["model"], "gemini-4-neon")
         self.assertEqual(gemini["TIER_BUILD"]["alternatives"], ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-flash"])
-        self.assertEqual(gemini["TIER_CORE"]["alternatives"], ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-flash"])
+        self.assertEqual(gemini["TIER_CORE"]["alternatives"], ["gemini-helium", "gemini-4-hydrogen", "gemini-4-flash"])
         self.assertEqual(solve_tiers(["gemini"], cost_profile="lean")["tiers"]["TIER_ORCHESTRATE"]["model"],
                          "gemini-4-flash")
         self.assertEqual(solve_tiers(["gemini"], cost_profile="lean")["tiers"]["TIER_BUILD"]["model"],
@@ -136,7 +139,7 @@ class TestSolver(unittest.TestCase):
                     self.assertLessEqual(rank[build], rank[core], f"{build} is heavier than {core}")
 
     def test_single_model_providers_report_no_cost_profile_effect(self) -> None:
-        for provider in ("openai", "xai"):
+        for provider in ("xai",):
             balanced = solve_tiers([provider])["tiers"]
             balanced_models = {tier: spec["model"] for tier, spec in balanced.items()}
             for cost_profile in COST_PROFILES:

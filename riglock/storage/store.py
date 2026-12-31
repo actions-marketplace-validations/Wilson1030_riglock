@@ -8,14 +8,46 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
+import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
 DEFAULT_TTL_SEC = 60.0
 BUSY_TIMEOUT_MS = 5000
+
+
+@contextmanager
+def read_state(target: Path) -> Iterator[sqlite3.Connection]:
+    """Keep SQLite sidecars off the source, including shared-memory writes."""  # // CHANGED
+    target = target.resolve()
+    wal = target.with_name(target.name + "-wal")
+    original = target.stat()
+    if not wal.exists():
+        with closing(sqlite3.connect(f"{target.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            yield conn
+            if wal.exists() or target.stat().st_mtime_ns != original.st_mtime_ns:
+                raise sqlite3.DatabaseError("state changed during read")
+        return
+
+    # immutable ignores pending WAL frames. Recover them only on a private copy.
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot = Path(tmp) / "state.db"
+        before = (original, wal.stat())
+        shutil.copyfile(target, snapshot)
+        shutil.copyfile(wal, snapshot.with_name("state.db-wal"))
+        for path, old in zip((target, wal), before):
+            new = path.stat()
+            if (old.st_ino, old.st_size, old.st_mtime_ns) != (new.st_ino, new.st_size, new.st_mtime_ns):
+                raise sqlite3.DatabaseError("state changed during snapshot")
+        with closing(sqlite3.connect(snapshot)) as conn:
+            conn.row_factory = sqlite3.Row
+            yield conn
 
 
 class LeaseContentionError(RuntimeError):
@@ -48,6 +80,7 @@ class StateStore:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
+        conn = None  # // CHANGED
         try:
             conn = sqlite3.connect(
                 str(self.db_path),
@@ -56,10 +89,21 @@ class StateStore:
             )
             conn.row_factory = sqlite3.Row
             conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-            conn.execute("PRAGMA journal_mode=WAL")
+            # // CHANGED Concurrent first opens can bypass SQLite's busy handler on WAL promotion.
+            deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000.0
+            while True:
+                try:
+                    conn.execute("PRAGMA journal_mode=WAL")
+                    break
+                except sqlite3.OperationalError as exc:
+                    if "locked" not in str(exc).lower() or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
             conn.execute("PRAGMA foreign_keys=ON")
             return conn
         except sqlite3.OperationalError as exc:
+            if conn is not None:
+                conn.close()
             raise LeaseContentionError(
                 str(self.db_path),
                 owner_id="sqlite-busy",
@@ -117,13 +161,13 @@ class StateStore:
         now: float | None = None,
     ) -> dict[str, Any]:
         """Atomically acquire a lease, reclaiming expired leases automatically."""
-        ts = time.time() if now is None else float(now)
         ttl = max(0.001, float(ttl_sec))
         pid = int(host_pid) if host_pid is not None else os.getpid()
         conn: sqlite3.Connection | None = None
         try:
             conn = self._connect()
             conn.execute("BEGIN IMMEDIATE")
+            ts = time.time() if now is None else float(now)  # // CHANGED Exclude writer wait from TTL.
             row = conn.execute(
                 "SELECT scope, owner_id, host_pid, acquired_at, ttl_sec, heartbeat_at "
                 "FROM leases WHERE scope = ?",
@@ -179,12 +223,13 @@ class StateStore:
         *,
         ttl_sec: float | None = None,
         now: float | None = None,
+        _connection: sqlite3.Connection | None = None,  # // CHANGED
     ) -> dict[str, Any]:
         """Renew heartbeat (and optionally TTL) for an actively owned lease."""
-        ts = time.time() if now is None else float(now)
-        conn = self._connect()
+        conn = _connection if _connection is not None else self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
+            ts = time.time() if now is None else float(now)  # // CHANGED Exclude writer wait from TTL.
             row = conn.execute(
                 "SELECT scope, owner_id, host_pid, acquired_at, ttl_sec, heartbeat_at "
                 "FROM leases WHERE scope = ?",
@@ -226,7 +271,8 @@ class StateStore:
                 conn.execute("ROLLBACK")
             raise
         finally:
-            conn.close()
+            if _connection is None:  # // CHANGED The heartbeat owns its connection.
+                conn.close()
         return result
 
     def release_lease(self, scope: str, owner_id: str) -> bool:

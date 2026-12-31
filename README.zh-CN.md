@@ -32,10 +32,10 @@ npx @wilson1030/riglock check  # 零 Token 静态检查，零写入
 
 ### 在 GitHub Actions 中使用（5 行配置）
 
-在 Linux、macOS 或 Windows Runner 上直接运行零 Token 静态护栏（`mode: check`）或 PR 证明包校验（`mode: ci-verify`），无需从 PyPI 或 npm 安装依赖。建议使用浮动 minor 标签 `@v0.5`（仅跟随 `0.5.x` 补丁），或固定精确版本 `@v0.5.1`：
+在 Linux、macOS 或 Windows Runner 上直接运行零 Token 静态护栏（`mode: check`）或 PR 证明包校验（`mode: ci-verify`），无需从 PyPI 或 npm 安装依赖。建议使用浮动 minor 标签 `@v0.6`（仅跟随 `0.6.x` 补丁），或固定精确版本 `@v0.6.0`：
 
 ```yaml
-- uses: Wilson1030/RigLock@v0.5
+- uses: Wilson1030/RigLock@v0.6
   with:
     mode: check        # 默认：零 Token 静态护栏
     # mode: ci-verify  # 在 PR 中校验 riglock-proof-v1 证明包
@@ -59,7 +59,7 @@ updates:
 
 三个可复现的失效模式对比与验证命令见 [docs/FAILURE_MODES.md](docs/FAILURE_MODES.md)。
 
-写代码的 Agent 经常自己改完自己验收、上下文一长就跳过检查，或者拿最贵的模型干最琐碎的活。RigLock 根据你已订阅的模型服务商把任务确定性地路由到 8 个层级，强制冷启动独立验证（作者派发不能自审通过），并以**零强制 Git Hook** 运行零 Token 静态检查（手动、CI 或通过 `--with-hook` 主动接入）。默认零遥测；轻量的只读版本检查与默认开启的自动更新可随时通过 `riglock config set auto_update false`、`RIGLOCK_NO_UPDATE_CHECK=1` 或 `--offline` 关闭。
+写代码的 Agent 经常自己改完自己验收、上下文一长就跳过检查，或者拿最贵的模型干最琐碎的活。RigLock 根据你已订阅的模型服务商把任务确定性地路由到 8 个层级，强制冷启动独立验证（作者派发不能自审通过），并以**零强制 Git Hook** 运行零 Token 静态检查（手动、CI 或通过 `--with-hook` 主动接入）。默认零遥测；轻量的只读版本检查可随时通过 `riglock config set update_check false`、`RIGLOCK_NO_UPDATE_CHECK=1` 或 `--offline` 关闭，`auto_update` 默认关闭（fail-closed，需显式开启）。
 
 ## 安装
 
@@ -98,20 +98,20 @@ powershell -NoProfile -ExecutionPolicy ByPass -c "irm https://raw.githubusercont
 <details>
 <summary>手动下载校验压缩包，或从源码克隆运行</summary>
 
-从 [GitHub Releases](https://github.com/Wilson1030/RigLock/releases/tag/v0.5.1) 下载 `riglock-v0.5.1.tar.gz`（macOS/Linux）或 `riglock-v0.5.1.zip`（Windows）以及 `SHA256SUMS.txt`。
+从 [GitHub Releases](https://github.com/Wilson1030/RigLock/releases/tag/v0.6.0) 下载 `riglock-v0.6.0.tar.gz`（macOS/Linux）或 `riglock-v0.6.0.zip`（Windows）以及 `SHA256SUMS.txt`。
 
 ```sh
 # macOS / Linux
 sha256sum -c SHA256SUMS.txt --ignore-missing
-tar -xzf riglock-v0.5.1.tar.gz && cd riglock-v0.5.1
+tar -xzf riglock-v0.6.0.tar.gz && cd riglock-v0.6.0
 ./install.sh
 ```
 
 ```powershell
 # Windows (PowerShell)
-Get-FileHash -Algorithm SHA256 .\riglock-v0.5.1.zip
-Expand-Archive .\riglock-v0.5.1.zip -DestinationPath .
-cd riglock-v0.5.1
+Get-FileHash -Algorithm SHA256 .\riglock-v0.6.0.zip
+Expand-Archive .\riglock-v0.6.0.zip -DestinationPath .
+cd riglock-v0.6.0
 .\install.ps1
 ```
 
@@ -151,7 +151,11 @@ RigLock 会把你已确认的模型服务商确定性地映射到 8 个层级，
 | **1**（单一服务商） | `single-vendor` | 强制冷启动隔离（`author_dispatch_id != verifier_dispatch_id`） |
 | **0**（无 LLM 服务商） | `gate-only` | 启用零 Token 的确定性 Git 与静态质量门禁 |
 
-![RigLock 第 3 步确定性分层路由预览](assets/wizard.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/wizard.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/wizard-light.png">
+  <img src="assets/wizard-light.png" alt="RigLock 第 3 步确定性分层路由预览" width="100%">
+</picture>
 
 ## 架构概览
 
@@ -169,16 +173,16 @@ RigLock 会把你已确认的模型服务商确定性地映射到 8 个层级，
 
 每条编排工作流只有一个常驻协调器（`TIER_ORCHESTRATE`），负责和开发者对齐需求与验收标准、拆分互不冲突的子任务、安排共享改动的顺序，并掌握 HMAC 签名和最终合并权限。运行目标是**每个任务 2–4 轮协调器交互**。机械检查和修复诊断全部由本地脚本以零 LLM Token 完成，因此协调器可以直接派发 Worker，不需要额外的 LLM 中间管理层。Worker 按需启动，只拿任务相关的最小上下文，并在一次性的隔离 Git worktree 中运行。`gate-only` 模式不需要协调器。
 
-| 层级 | 职责 | 并发规则 | Token 与审批边界 |
-| :--- | :--- | :--- | :--- |
-| `TIER_ORCHESTRATE` | 与人类对齐范围、定义验收标准、派发任务、签署凭证并批准合并。 | 每条工作流仅一个常驻协调器。 | 将需求对齐与合并权限集中在一个会话内，位于 Worker 的 worktree 之外。 |
-| `TIER_RECON` | 调研陌生仓库或检索笔记库上下文，返回关键发现。 | 只读；任务独立时可并行。 | 为构建者提供聚焦的上下文切片，避免重复探索。 |
-| `TIER_BUILD_LIGHT` | 修改文档、配置、JSON/YAML 或格式调整；执行受限的 Strike-1 局部修复。 | 互不重叠的编辑可并行；修复任务在同一通道内紧跟失败检查执行。 | 使用精简的门禁诊断信息，在可用时优先选用低成本模型。 |
-| `TIER_BUILD` | 在确定性上下文切片完成后，实现明确范围内的代码改动。 | 文件与契约互不重叠时可并行。 | 限制实现阶段的上下文体积；作者不能独立验证自己的派发。 |
-| `TIER_CORE` | 修改共享 Schema、公开 API 或紧耦合的核心逻辑。 | 对共享契约强制串行。 | 避免冲突修改和反复集成返工。 |
-| `TIER_VERIFY` | 依据审计简报，从冷启动独立复测高风险候选改动。 | 在候选改动通过门禁后运行；相互独立且已锁定版本的候选可并行验证。 | 即使在单厂商模式下也强制要求 `author_dispatch_id != verifier_dispatch_id`。 |
-| `TIER_AUDIT` | 锁定高风险红测、质疑前置假设，或执行冷启动 Strike-2 救援。 | 按需触发；救援在同一任务 Strike-1 之后执行。 | 仅在风险高或反复失败时动用更深层推理；高风险路径下救援作者仍需独立验证者复核。 |
-| `TIER_RESEARCH_EXTERNAL` | 在明确需要时收集外部资料与证据。 | 按需触发；独立问题可并行。 | 将外部调研上下文隔离在默认工程路径之外。 |
+| 层级 | 角色抽象 | 职责 | 并发规则 | Token 与审批边界 |
+| :--- | :--- | :--- | :--- | :--- |
+| `TIER_ORCHESTRATE` | Coordinator | 与人类对齐范围、定义验收标准、派发任务、签署凭证并批准合并。 | 每条工作流仅一个常驻协调器。 | 将需求对齐与合并权限集中在一个会话内，位于 Worker 的 worktree 之外。 |
+| `TIER_RECON` | Recon | 调研陌生仓库或检索笔记库上下文，返回关键发现。 | 只读；任务独立时可并行。 | 为构建者提供聚焦的上下文切片，避免重复探索。 |
+| `TIER_BUILD_LIGHT` | Light Builder | 修改文档、配置、JSON/YAML 或格式调整；执行受限的 Strike-1 局部修复。 | 互不重叠的编辑可并行；修复任务在同一通道内紧跟失败检查执行。 | 使用精简的门禁诊断信息，在可用时优先选用低成本模型。 |
+| `TIER_BUILD` | Primary Builder | 在确定性上下文切片完成后，实现明确范围内的代码改动。 | 文件与契约互不重叠时可并行。 | 限制实现阶段的上下文体积；作者不能独立验证自己的派发。 |
+| `TIER_CORE` | Core Reasoning | 修改共享 Schema、公开 API 或紧耦合的核心逻辑。 | 对共享契约强制串行。 | 避免冲突修改和反复集成返工。 |
+| `TIER_VERIFY` | Independent Verifier | 依据审计简报，从冷启动独立复测高风险候选改动。 | 在候选改动通过门禁后运行；相互独立且已锁定版本的候选可并行验证。 | 即使在单厂商模式下也强制要求 `author_dispatch_id != verifier_dispatch_id`。 |
+| `TIER_AUDIT` | Deep Auditor | 锁定高风险红测、质疑前置假设，或执行冷启动 Strike-2 救援。 | 按需触发；救援在同一任务 Strike-1 之后执行。 | 仅在风险高或反复失败时动用更深层推理；高风险路径下救援作者仍需独立验证者复核。 |
+| `TIER_RESEARCH_EXTERNAL` | External Research | 在明确需要时收集外部资料与证据。 | 按需触发；独立问题可并行。 | 将外部调研上下文隔离在默认工程路径之外。 |
 
 本地门禁通过后，低风险的 Oracle-Direct 路径只需要确定性证据即可由协调器批准；高风险路径则会追加一名冷启动验证者，并在合并到 `main` 前于外部协调器的 HMAC 边界校验签名证据。如果门禁失败，紧凑的 Strike-1 修复或冷启动 Strike-2 救援必须重新通过门禁；触发 Strike-3 则停止自动重试。更多关于宿主、worktree 和 Hook 契约的细节，见 [RigLock 架构文档](docs/ARCHITECTURE.md)；可复现失效模式见 [docs/FAILURE_MODES.md](docs/FAILURE_MODES.md)。
 
@@ -227,6 +231,24 @@ RigLock 会把你已确认的模型服务商确定性地映射到 8 个层级，
 
 按需运行 `riglock audit-check` 可检查 Agent 文档与代码行数预算：用 `--write-baseline <file>` 记录本地源码基线，再用 `--baseline <file>` 做对比；传入 `--telemetry <file>` 可结合本地合并记录查看近期的 Strike 率、延迟和 Token 消耗。未超阈值时静默退出，超标时输出 JSON 建议并以退出码 2 返回。你可以手动执行，也可以接入自己的定时任务。
 
+### 9. 双模 Orchestrator Bridge SPI 与三级零配置宿主自发现
+
+`riglock/bridge.py` 将编排策略与具体宿主执行方式解耦，既能接入开放的 CLI 编排器，也能在封闭 Bot 宿主中运行，且绝不读取订阅缓存或浏览器 Cookie：
+
+- **Mode A（直连驱动）：** 仅允许白名单驱动（`orca`、`official_api`、本地回环 `ollama`），只检查环境变量名是否存在，不读取凭证值。
+- **Mode B（宿主原生派发包）：** 生成确定性的 `riglock-bridge-packet-v1` 派发包（`riglock bridge packet`）并准备隔离的 linked worktree，由封闭 Bot 宿主调用自身的原生子 Agent 工具执行。
+- **三级零配置自发现：** Level 1 自动发现已知与未知本地宿主；Level 2 支持未知宿主通过 MCP（`riglock_register_host`、`riglock_set_tier`）将模型与能力自注册到 `.riglock/state.db`；Level 3 导出可移植的 SOUL/Skill/MCP 挂载包（`riglock bridge bundle`）。
+
+### 10. 异步 MCP 服务、Scope Claim 与单写者合并队列（`riglock land`）
+
+- **异步 stdio MCP 服务（`riglock/tasks/mcp_server.py`）：** 零依赖、按行分隔的 JSON-RPC 2.0 服务，暴露 8 个工具：`acquire_scope`、`get_sliced_context`、`verify_change`、`record_invariant`、`riglock_register_host`、`riglock_set_tier`、`riglock_claim_scope`、`riglock_land_check`。当回归证明未通过时，`verify_change` 会严格失败关闭。
+- **仓库级 Scope Claim（`riglock/tasks/claims.py`）：** `riglock claim <acquire|release|list>` 在 `.riglock/state.db` 中登记路径/glob 归属，执行前缀/glob 与符号图 `impact_closure` 冲突检测，在动手修改前拦截碰撞。
+- **零 Token 单写者合并队列（`riglock/tasks/lander.py`）：** `riglock land <check|enqueue|run|inbox|retry|list>` 在隔离对象库中串行重放候选提交，对合并后的精确树运行门禁，并通过带守卫的 compare-and-swap 更新目标分支；中断操作可从持久化意图记录恢复，失败候选会退回给归属者处理。
+
+### 11. 官方零依赖薄壳 Orca 插件（`plugins/orca-riglock`）
+
+[`plugins/orca-riglock`](plugins/orca-riglock/README.md) 是零运行时依赖的 Orca 第一方插件（`manifestVersion: 2`，`orca >= 1.4.248`）。插件本身不包含任何重复的门禁或验收策略逻辑，仅通过只读 CLI 查询与受限尾部读取 `events.jsonl` / `failures.jsonl`，驱动 1 个状态栏项（来自 `riglock-envelope-v1`）和 1 个四卡片侧边栏面板（门禁与验收状态 + `claim`/`land` 徽标、4 项可验证 KPI、失败棘轮与热点 Top 5、Failure Pack / Shadow Gate 健康状态）。
+
 ## 内置技能（按需加载）
 
 技能正文永远不会常驻在 Prompt 里。在 **Orca**（`dept/skills/`）中，技能在协调器显式挂载或所有者调用前产生 **0 常驻 Token**（连摘要也不加载）。在 **Claude Code / Codex / Grok**（`.claude/skills/`、`.agents/skills/`）中，宿主启动时只读取一行 frontmatter 摘要以便自动发现，匹配到任务时才加载完整的 `SKILL.md`。
@@ -268,7 +290,10 @@ RigLock 会把你已确认的模型服务商确定性地映射到 8 个层级，
 | `riglock ratchet <init\|check>` | 维护并检查 `.riglock/baseline.json` 单调架构基线（循环导入、公开 API 签名、最大圈复杂度） |
 | `riglock invariant <add\|verify\|check>` | 添加并自验证可移植规则到 `.riglock/invariants/<id>.json`（`red_example` 必挂，`green_example` 必过），并检查仓库文件 |
 | `riglock promote` | 将失败模式提升为待验证的不变量或自定义 diff 规则（支持 `--id`、`--pattern`、`--rule-kind regex\|import\|call`、`--target invariant\|custom-diff-rule`、`--path-glob`、`--policy`、`--json`） |
-| `riglock mcp` | 零依赖 stdio JSON-RPC 2.0 MCP 服务，暴露 4 个原子工具：`acquire_scope`、`get_sliced_context`、`verify_change`、`record_invariant`（支持 `--repo`） |
+| `riglock mcp` | 零依赖异步 stdio JSON-RPC 2.0 MCP 服务，暴露 8 个工具：`acquire_scope`、`get_sliced_context`、`verify_change`、`record_invariant`、`riglock_register_host`、`riglock_set_tier`、`riglock_claim_scope`、`riglock_land_check`（支持 `--repo`） |
+| `riglock bridge <packet\|bundle>` | 生成 Mode B 宿主原生派发包（`riglock-bridge-packet-v1`）或导出可移植的 SOUL/Skill/MCP Bot 挂载包（支持 `--repo`、`--target-dir`、`--host`、`--tier`、`--goal`、`--paths`、`--json`） |
+| `riglock claim <acquire\|release\|list>` | 基于 `.riglock/state.db` 的仓库/Issue 级 Scope Claim 注册表，含 glob/前缀与符号图冲突检测（支持 `--repo`、`--owner`、`--issue`、`--paths`、`--ttl`、`--no-semantic`、`--json`） |
+| `riglock land <check\|enqueue\|run\|inbox\|retry\|list>` | 零 Token 单写者合并队列：支持投机性 `git merge-tree` 检查、隔离重放、精确树门禁、带守卫 CAS 更新分支以及归属者退回/重试（支持 `--repo`、`--target`、`--owner`、`--issue`、`--dry-run`、`--json`） |
 | `riglock stats` | 查看本地 ROI 账本：零 Token 护栏、Token/缓存统计、上下文预算以及基于 HMAC 校验账本的实证校准（按 `(provider, role, risk)` 分组，无真实成本记录时 `cost_per_verified_pr` 严格保持 `null`） |
 | `riglock check` | 手动或在 CI 中运行零 Token 暂存区检查（`riglock pre-commit` 的别名，支持 `--spine auto\|python\|bitelock`、`--format text\|json`） |
 | `riglock doctor` | 检查 Python、Git、护栏模式 / Hook 包装、manifest 结构、HMAC 密钥与检查核心状态 |
@@ -280,7 +305,7 @@ RigLock 会把你已确认的模型服务商确定性地映射到 8 个层级，
 | `riglock audit-check` | 检查本地上下文与代码行数预算，可选读取合并遥测；正常时静默退出，超标时输出 JSON 建议并返回退出码 2 |
 | `riglock pre-commit` | `riglock check` 对应的目标命令（支持 `--spine auto\|python\|bitelock`、`--format text\|json`） |
 
-CI 和脚本场景也可以直接使用无头 JSON 子命令：`python -B -m riglock detect`、`solve`、`defaults`、`apply`、`bootstrap`、`promote`、`mcp`、`stats`、`task`、`render`、`confirm`、`queue`、`skeleton`、`benchmark`、`ci-verify`、`verify-batch`、`ratchet`、`invariant`、`audit-check`、`models`、`config`、`doctor`、`upgrade`、`uninstall`、`check`、`pre-commit`、`demo`。
+CI 和脚本场景也可以直接使用无头 JSON 子命令：`python -B -m riglock detect`、`solve`、`defaults`、`apply`、`bootstrap`、`promote`、`mcp`、`bridge`、`claim`、`land`、`pack`、`hotspots`、`policy`、`stats`、`task`、`render`、`confirm`、`queue`、`skeleton`、`benchmark`、`ci-verify`、`verify-batch`、`ratchet`、`invariant`、`audit-check`、`models`、`config`、`doctor`、`upgrade`、`uninstall`、`check`、`pre-commit`、`demo`。
 
 <details>
 <summary>可选：每周一次的零 Token 上下文膨胀审计（需自行开启 GitHub Actions 定时任务）</summary>
@@ -340,7 +365,7 @@ RigLock 的 Git Hook 默认以 `--spine auto` 运行，由内置的零依赖 Pyt
 
 ## 隐私、安全与边界
 
-- **本地优先，默认零遥测**：所有环境探测、路由求解、模板渲染和门禁检查均在本机完成，零遥测、不发送任何机器标识。交互式 CLI 运行会执行轻量的只读版本检查（24 小时缓存、`1.5s` 超时），并对 `npm-global` 与 `archive` 安装默认开启自动更新；可随时通过 `--offline`、`RIGLOCK_NO_UPDATE_CHECK=1`、`RIGLOCK_NO_AUTO_UPDATE=1`、`riglock config set update_check false` 或 `riglock config set auto_update false` 关闭。本地合并遥测默认关闭，仅在显式设置 `RIGLOCK_TELEMETRY=1` 或传入 `--telemetry` 时开启。
+- **本地优先，默认零遥测**：所有环境探测、路由求解、模板渲染和门禁检查均在本机完成，零遥测、不发送任何机器标识。交互式 CLI 运行会执行轻量的只读版本检查（24 小时缓存、`1.5s` 超时）；`npm-global` 与 `archive` 安装的 `auto_update` 默认关闭（fail-closed，需显式开启）。可随时通过 `--offline`、`RIGLOCK_NO_UPDATE_CHECK=1`、`RIGLOCK_NO_AUTO_UPDATE=1`、`riglock config set update_check false` 或 `riglock config set auto_update false` 关闭检查。本地合并遥测默认关闭，仅在显式设置 `RIGLOCK_TELEMETRY=1` 或传入 `--telemetry` 时开启。
 - **Prompt 目录隔离与子进程环境变量清洗**：`riglock task prompt` 只读取任务 worktree 内的常规文件（拒绝外部符号链接和联接点）；门禁与验证子进程通过环境变量白名单清洗运行，剥离密钥与 Token 变量。
 - **绝不读取 API Key**：`detect` 只检查环境变量名是否存在（`key in source`），不读取其值。
 - **仓库外的 HMAC 边界**：协调器派发签名使用的 HMAC-SHA256 密钥保存在仓库之外（`~/.riglock_secrets/coordinator_hmac.key`），在 POSIX 系统上以 `0600` 权限创建。如果检测到密钥路径位于任何 Git 仓库或 worktree 内部，RigLock 会在写入文件前直接失败退出（fail-closed）。

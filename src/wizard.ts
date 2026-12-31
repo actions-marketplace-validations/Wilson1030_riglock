@@ -88,6 +88,7 @@ interface ApplyOutput {
   adapter?: { written_files: string[]; preserved_user_files?: string[] };
   hook?: { action: string } | null;
   exclude?: { action: string } | null;
+  dna?: { status?: string; error?: string } | null;
 }
 
 const PROVIDER_OPTIONS = [
@@ -170,6 +171,7 @@ function buildApplyArgs(
   ];
   if (options.dryRun) args.push("--dry-run");
   if (options.force) args.push("--force");
+  if (options.reconfigure) args.push("--reconfigure");
   if (preserveManifest) args.push("--preserve-manifest");
   return args;
 }
@@ -178,6 +180,16 @@ function formatAutoUpdateStatus(enabled: boolean): string {
   return enabled
     ? "Auto-update is ON (minor/patch only). Disable: riglock config set auto_update false"
     : "Auto-update is OFF by default (enable with: riglock config set auto_update true)";
+}
+
+function warnIfDnaFailed(applied: ApplyOutput, pal: Palette, interactive: boolean): void {
+  if (applied.dna?.status !== "error") return;
+  const msg = `Project DNA inference failed: ${applied.dna.error ?? "unknown error"}`;
+  if (interactive) {
+    p.log.warn(pal.yellow(msg));
+  } else {
+    console.log(`  ${pal.yellow("●")}  ${pal.yellow(msg)}`);
+  }
 }
 
 async function promptAutoUpdatePreference(autoUpdateEnabled: boolean): Promise<void> {
@@ -246,7 +258,7 @@ export async function runNodeWizard(options: WizardOptions): Promise<number> {
     const modelStatus = checkModels();
     if (modelStatus) return modelStatus;
     console.log();
-    console.log(`  ${pal.pill(" RigLock v0.5.1 ")}  ${pal.gray(headerTitle)}`);
+    console.log(`  ${pal.pill(" RigLock v0.6.0 ")}  ${pal.gray(headerTitle)}`);
     console.log(`  ${pal.rail("│")}`);
     console.log(`  ${pal.accent("●")}  ${pal.accent("Step 1/5")}  ${pal.bold("Workspace, Host & Reply Language")}`);
     console.log(`  ${pal.green("✓")}  Target: ${targetDir} · Host: ${host} · Language: ${userLanguage}`);
@@ -294,6 +306,7 @@ export async function runNodeWizard(options: WizardOptions): Promise<number> {
       } else if (applied.is_git_repo) {
         console.log(`  ${pal.rail("│")}  Git pre-commit hook: hook-free mode (run 'riglock check' manually or in CI)`);
       }
+      warnIfDnaFailed(applied, pal, false);
       console.log(`  ${pal.green("✓")}  Installation complete`);
     }
     console.log(`  ${pal.rail("│")}`);
@@ -312,7 +325,7 @@ export async function runNodeWizard(options: WizardOptions): Promise<number> {
     return doc.status === "fail" ? 1 : 0;
   }
 
-  p.intro(`${pal.pill(" RigLock v0.5.1 ")}  ${pal.gray(headerTitle)}`);
+  p.intro(`${pal.pill(" RigLock v0.6.0 ")}  ${pal.gray(headerTitle)}`);
 
   if (offerExtras) {
     try {
@@ -322,10 +335,10 @@ export async function runNodeWizard(options: WizardOptions): Promise<number> {
         const isMajor = upd.tier === "major";
         const labelPrefix = isMajor ? "Major update available" : "Update available";
         const action = await p.select({
-          message: `${labelPrefix} (${upd.current ?? "0.5.1"} -> ${upd.latest})`,
+          message: `${labelPrefix} (${upd.current ?? "0.6.0"} -> ${upd.latest})`,
           initialValue: "skip",
           options: [
-            { value: "update", label: `Update now (${upd.current ?? "0.5.1"} -> ${upd.latest})` },
+            { value: "update", label: `Update now (${upd.current ?? "0.6.0"} -> ${upd.latest})` },
             { value: "skip", label: "Skip for now" },
           ],
         });
@@ -471,6 +484,7 @@ export async function runNodeWizard(options: WizardOptions): Promise<number> {
     buildApplyArgs(host, targetDir, userLanguage, solved, installHook, options, preserveManifest),
   );
   spin.stop(options.dryRun ? "[dry-run] No target configuration files modified" : "Installation complete");
+  warnIfDnaFailed(applied, pal, true);
 
   if (offerExtras && !envInfo.tools.bitelock.available) {
     const install = await p.confirm({ message: "Optional: Install BiteLock Rust spine now?", initialValue: false });

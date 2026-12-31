@@ -972,6 +972,7 @@ def _git_visible_files(repo: Path) -> list[Path] | None:
     try:
         proc = subprocess.run(
             ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+            stdin=subprocess.DEVNULL, timeout=30,  # // CHANGED
             cwd=str(repo),
             capture_output=True,
             check=False,

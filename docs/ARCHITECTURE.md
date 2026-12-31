@@ -69,7 +69,7 @@ One resident coordinator owns human alignment, task splitting and merge approval
 - **`single-vendor` (1 engineering provider):** Cold-start isolation enforces `author_dispatch_id != verifier_dispatch_id` within the same vendor.
 - **`gate-only` (0 providers):** LLM tiers disabled; 0-token Git and static gates remain active.
 
-Routing previews use local preset IDs. Confirm availability in the target agent before dispatching, especially the `gemini-4-flash` (light) and `gemini-helium` (coding tiers) slots. DeepSeek retired the direct API alias `deepseek-reasoner`. Confirm that your Pi provider exposes the configured `deepseek/deepseek-reasoner` ID before using it. [Google Antigravity Models](https://antigravity.google/docs/models/) · [DeepSeek API Release Notes](https://api-docs.deepseek.com/news/news260424/)
+Routing previews use local preset IDs. Confirm availability in the target agent before dispatching, especially light/coding slots and any third-party provider aliases whose direct API IDs may be retired or renamed by the upstream vendor.
 
 ### HMAC Trust Boundary & Anti-Self-Approval
 

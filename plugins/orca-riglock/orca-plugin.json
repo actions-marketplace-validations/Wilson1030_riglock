@@ -1,0 +1,55 @@
+{
+  "manifestVersion": 2,
+  "id": "orca-riglock",
+  "name": "RigLock",
+  "version": "0.1.0",
+  "description": "First-party thin shell plugin surfacing RigLock gate status, verifiable KPIs, failure ratchet alerts, hotspots Top 5, and Shadow Gate health directly from riglock-envelope-v1 and signed ledgers.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "riglock-panel",
+        "title": "RigLock",
+        "icon": "gauge",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "status",
+        "text": "RigLock: UNMEASURED",
+        "icon": "gauge",
+        "tooltip": "RigLock gate status. Click to refresh.",
+        "command": "refresh"
+      }
+    ],
+    "commands": [
+      {
+        "id": "refresh",
+        "title": "RigLock: Refresh Status"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      },
+      {
+        "on": "agent.status.changed"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:read"
+    }
+  ]
+}

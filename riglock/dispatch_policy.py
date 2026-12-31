@@ -303,6 +303,8 @@ def build_handoff_capsule(
     last_failure_fingerprint: str = "",
     prefix_sha256: str = "",
     notes: Sequence[str] = (),
+    tier_mode: str = "",
+    audit_orthogonality: str = "",
 ) -> dict[str, Any]:
     """Emit a compact, schema-versioned, vendor-neutral cold-start handoff capsule."""
     capsule: dict[str, Any] = {
@@ -320,6 +322,10 @@ def build_handoff_capsule(
         "prefix_sha256": str(prefix_sha256),
         "notes": [str(n) for n in notes],
     }
+    if tier_mode:
+        capsule["tier_mode"] = str(tier_mode)
+    if audit_orthogonality:
+        capsule["audit_orthogonality"] = str(audit_orthogonality)
     capsule["handoff_sha256"] = compute_handoff_sha256(capsule)
     return capsule
 

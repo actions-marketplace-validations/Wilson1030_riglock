@@ -11,7 +11,7 @@ powershell -NoProfile -ExecutionPolicy ByPass -c "irm https://raw.githubusercont
 ```
 
 What it does:
-1. Downloads `riglock-v0.5.1.zip` from GitHub Releases (or clones the repository if Git is available and the archive is unreachable).
+1. Downloads `riglock-v0.6.0.zip` from GitHub Releases (or clones the repository if Git is available and the archive is unreachable).
 2. Stages into a temporary directory and refuses to overwrite any existing directory at `%USERPROFILE%\.riglock\app` unless it carries the `.riglock-managed-install` marker.
 3. Launches the Node TUI if `node` and `node_modules` are present, otherwise runs `python -B init.py` (supporting `python`, `python3`, and `py -3`).
 
@@ -19,7 +19,7 @@ Override the install path or version with environment variables:
 
 ```powershell
 $env:RIGLOCK_INSTALL_DIR = "$HOME\.riglock\app"
-$env:RIGLOCK_VERSION = "v0.5.1"
+$env:RIGLOCK_VERSION = "v0.6.0"
 ```
 
 ## macOS & Linux
@@ -102,7 +102,7 @@ Local discovery uses the Codex model cache when present and the installed Orca h
 A catalog maps provider names to model IDs or entries with an optional `efforts` array:
 
 ```json
-{"providers":{"openai":[{"id":"gpt-6.3-sol","efforts":["medium"]}]}}
+{"providers":{"openai":[{"id":"example-model-2","efforts":["medium"]}]}}
 ```
 
 ## Updates, Auto-Update & Configuration (`riglock upgrade`, `riglock config`)
